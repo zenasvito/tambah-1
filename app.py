@@ -20,11 +20,11 @@ KURS_RUPIAH = 18000
 DEFAULT_SESSION = {
     "logged_in": False,
     "username": None,
-    "auth_page": "login",     
-    "prefill_username": "",    
-    "pesan_auth": None,        
-    "role": None,              
-    "reset_username": None,    
+    "auth_page": "login",      # halaman awal: "login" atau "register"
+    "prefill_username": "",    # username yang otomatis terisi saat pindah form
+    "pesan_auth": None,        # (jenis, teks) yang tampil setelah pindah form
+    "role": None,              # "admin" atau "user"
+    "reset_username": None,    # akun yang sedang direset password-nya
 }
 
 # Pengaturan Lupa Password
@@ -34,8 +34,8 @@ DAFTAR_PERTANYAAN = [
     "Apa nama sekolah dasarmu?",
     "Apa judul game pertama yang kamu mainkan?",
 ]
-MAKS_PERCOBAAN = 5     
-MENIT_TERKUNCI = 15     
+MAKS_PERCOBAAN = 5      # batas salah menjawab pertanyaan keamanan
+MENIT_TERKUNCI = 15     # lama reset password dikunci
 for key, value in DEFAULT_SESSION.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -218,6 +218,32 @@ def reset_password(username, jawaban, password_baru):
     except Exception as e:
         conn.rollback()
         return False, f"⚠️ Terjadi kesalahan sistem: {e}"
+    finally:
+        conn.close()
+
+def ambil_daftar_user():
+    """Daftar akun ber-role 'user' untuk halaman admin (password tidak ikut diambil)."""
+    conn = get_db_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as c:
+            c.execute("""
+                SELECT u.username,
+                       u.role,
+                       u.pertanyaan_keamanan IS NOT NULL,
+                       COUNT(w.game_id)
+                FROM users u
+                LEFT JOIN user_wishlist w ON w.username = u.username
+                WHERE u.role = 'user'
+                GROUP BY u.username
+                ORDER BY u.username
+            """)
+            rows = c.fetchall()
+        return pd.DataFrame(rows, columns=["Username", "Role", "Pertanyaan Keamanan", "Jumlah Wishlist"])
+    except Exception as e:
+        st.error(f"⚠️ Gagal mengambil daftar akun: {e}")
+        return None
     finally:
         conn.close()
 
@@ -557,13 +583,17 @@ df = process_deals(raw_data)
 st.sidebar.title("🎮 Menu Aplikasi")
 
 # Tampilan Profil Pengguna di Sidebar
-label_role = "🛡️ Admin" if st.session_state["role"] == "admin" else "🎮 User"
+info_akun = ambil_info_user(st.session_state["username"])
+if info_akun is not None:
+    st.session_state["role"] = info_akun[0]   # role selalu mengikuti database
+is_admin = st.session_state["role"] == "admin"
+
+label_role = "🛡️ Admin" if is_admin else "🎮 User"
 st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nRole: **{label_role}**")
 
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
-info_akun = ambil_info_user(st.session_state["username"])
 belum_diatur = info_akun is not None and info_akun[1] is None
-with st.sidebar.expander("Mengganti Pertanyaan Keamanan", expanded=belum_diatur):
+with st.sidebar.expander("🔐 Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
     with st.form(key="form_pertanyaan", clear_on_submit=True):
@@ -586,11 +616,15 @@ if st.sidebar.button("🚪 Logout", use_container_width=True):
 
 st.sidebar.markdown("---")
 
+# Menu kedua berbeda sesuai role
+MENU_AKUN = "👥 Akun User"
+MENU_WISHLIST = "💖 Wishlist Saya"
+
 menu_pilihan = st.sidebar.radio(
     "PILIH HALAMAN:",
     [
         "🎯 Semua Diskon Utama",
-        "💖 Wishlist Saya",
+        MENU_AKUN if is_admin else MENU_WISHLIST,
         "🤖 Cari Game Serupa"
     ]
 )
@@ -601,7 +635,32 @@ st.sidebar.caption("Data terintegrasi real-time & Database cloud PostgreSQL.")
 # ==========================================
 # 5. LOGIKA PERPINDAHAN HALAMAN
 # ==========================================
-if df.empty:
+# ------------------------------------------
+# MENU 2 (ADMIN): DAFTAR AKUN USER
+# ------------------------------------------
+# Diletakkan di luar pengecekan API agar tetap bisa dibuka saat CheapShark gangguan
+if menu_pilihan == MENU_AKUN and is_admin:
+    st.title("👥 Daftar Akun User")
+    df_user = ambil_daftar_user()
+
+    if df_user is not None:
+        if df_user.empty:
+            st.info("Belum ada akun user yang terdaftar.")
+        else:
+            st.metric("Total Akun User", len(df_user))
+            cari_user = st.text_input("🔍 Cari username:").strip()
+            if cari_user:
+                df_user = df_user[df_user["Username"].str.contains(cari_user, case=False, regex=False)]
+            if df_user.empty:
+                st.info("Username tidak ditemukan.")
+            else:
+                st.dataframe(
+                    df_user,
+                    hide_index=True,
+                    use_container_width=True,
+                    column_config={"Pertanyaan Keamanan": st.column_config.CheckboxColumn("Pertanyaan Keamanan")}
+                )
+elif df.empty:
     st.error("⚠️ Gagal memuat data dari API CheapShark. Periksa koneksi internet atau coba kembali beberapa saat lagi.")
 else:
     # ------------------------------------------
@@ -695,9 +754,9 @@ else:
                 st.markdown("<hr style='margin: 8px 0; border: 0.5px solid #262730;'>", unsafe_allow_html=True)
 
     # ------------------------------------------
-    # MENU 2: WISHLIST
+    # MENU 2 (USER): WISHLIST
     # ------------------------------------------
-    elif menu_pilihan == "💖 Wishlist Saya":
+    elif menu_pilihan == MENU_WISHLIST:
         st.title("💖 Wishlist Game Incaran")
         st.markdown(f"### *Selamat datang di koleksi game impianmu, **{st.session_state['username']}**!*")
         
