@@ -20,11 +20,11 @@ KURS_RUPIAH = 18000
 DEFAULT_SESSION = {
     "logged_in": False,
     "username": None,
-    "auth_page": "login",      # halaman awal: "login" atau "register"
-    "prefill_username": "",    # username yang otomatis terisi saat pindah form
-    "pesan_auth": None,        # (jenis, teks) yang tampil setelah pindah form
-    "role": None,              # "admin" atau "user"
-    "reset_username": None,    # akun yang sedang direset password-nya
+    "auth_page": "login",     
+    "prefill_username": "",    
+    "pesan_auth": None,        
+    "role": None,              
+    "reset_username": None,    
 }
 
 # Pengaturan Lupa Password
@@ -34,8 +34,8 @@ DAFTAR_PERTANYAAN = [
     "Apa nama sekolah dasarmu?",
     "Apa judul game pertama yang kamu mainkan?",
 ]
-MAKS_PERCOBAAN = 5      # batas salah menjawab pertanyaan keamanan
-MENIT_TERKUNCI = 15     # lama reset password dikunci
+MAKS_PERCOBAAN = 5     
+MENIT_TERKUNCI = 15     
 for key, value in DEFAULT_SESSION.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -563,7 +563,7 @@ st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nR
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
 info_akun = ambil_info_user(st.session_state["username"])
 belum_diatur = info_akun is not None and info_akun[1] is None
-with st.sidebar.expander("🔐 Pertanyaan Keamanan", expanded=belum_diatur):
+with st.sidebar.expander("🔐 Mengganti Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
     with st.form(key="form_pertanyaan", clear_on_submit=True):
