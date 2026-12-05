@@ -20,11 +20,11 @@ KURS_RUPIAH = 18000
 DEFAULT_SESSION = {
     "logged_in": False,
     "username": None,
-    "auth_page": "login",      # halaman awal: "login" atau "register"
-    "prefill_username": "",    # username yang otomatis terisi saat pindah form
-    "pesan_auth": None,        # (jenis, teks) yang tampil setelah pindah form
-    "role": None,              # "admin" atau "user"
-    "reset_username": None,    # akun yang sedang direset password-nya
+    "auth_page": "login",
+    "prefill_username": "",
+    "pesan_auth": None,
+    "role": None,
+    "reset_username": None,
 }
 
 # Pengaturan Lupa Password
@@ -34,8 +34,8 @@ DAFTAR_PERTANYAAN = [
     "Apa nama sekolah dasarmu?",
     "Apa judul game pertama yang kamu mainkan?",
 ]
-MAKS_PERCOBAAN = 5      # batas salah menjawab pertanyaan keamanan
-MENIT_TERKUNCI = 15     # lama reset password dikunci
+MAKS_PERCOBAAN = 5
+MENIT_TERKUNCI = 15
 for key, value in DEFAULT_SESSION.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -508,7 +508,7 @@ def fetch_deals(store_id=None, title=None, min_metacritic=0, max_pages=3, page_s
         if not data:
             break
         all_deals.extend(data)
-        if len(data) < page_size:   # halaman terakhir
+        if len(data) < page_size:
             break
 
     # hilangkan duplikat
@@ -573,9 +573,6 @@ def process_deals(raw_data):
         })
     return pd.DataFrame(processed_data)
 
-with st.spinner("Sedang menyinkronkan data diskon terbaru..."):
-    raw_data = fetch_deals(max_pages=2)
-df = process_deals(raw_data)
     
 # ==========================================
 # 4. TOMBOL MENU NAVIGASI (SIDEBAR)
@@ -585,7 +582,7 @@ st.sidebar.title("🎮 Menu Aplikasi")
 # Tampilan Profil Pengguna di Sidebar
 info_akun = ambil_info_user(st.session_state["username"])
 if info_akun is not None:
-    st.session_state["role"] = info_akun[0]   # role selalu mengikuti database
+    st.session_state["role"] = info_akun[0]
 is_admin = st.session_state["role"] == "admin"
 
 label_role = "🛡️ Admin" if is_admin else "🎮 User"
@@ -616,30 +613,34 @@ if st.sidebar.button("🚪 Logout", use_container_width=True):
 
 st.sidebar.markdown("---")
 
-# Menu kedua berbeda sesuai role
+# Daftar menu berbeda sesuai role
 MENU_AKUN = "👥 Akun User"
 MENU_WISHLIST = "💖 Wishlist Saya"
 
-menu_pilihan = st.sidebar.radio(
-    "PILIH HALAMAN:",
-    [
-        "🎯 Semua Diskon Utama",
-        MENU_AKUN if is_admin else MENU_WISHLIST,
-        "🤖 Cari Game Serupa"
-    ]
-)
+if is_admin:
+    daftar_menu = [MENU_AKUN]
+else:
+    daftar_menu = ["🎯 Semua Diskon Utama", MENU_WISHLIST, "🤖 Cari Game Serupa"]
+
+menu_pilihan = st.sidebar.radio("PILIH HALAMAN:", daftar_menu)
 
 st.sidebar.markdown("---")
 st.sidebar.caption("Data terintegrasi real-time & Database cloud PostgreSQL.")
+
+# Data diskon hanya diambil untuk akun user
+if not is_admin:
+    with st.spinner("Sedang menyinkronkan data diskon terbaru..."):
+        raw_data = fetch_deals(max_pages=2)
+    df = process_deals(raw_data)
 
 # ==========================================
 # 5. LOGIKA PERPINDAHAN HALAMAN
 # ==========================================
 # ------------------------------------------
-# MENU 2 (ADMIN): DAFTAR AKUN USER
+# MENU ADMIN: DAFTAR AKUN USER
 # ------------------------------------------
 # Diletakkan di luar pengecekan API agar tetap bisa dibuka saat CheapShark gangguan
-if menu_pilihan == MENU_AKUN and is_admin:
+if is_admin:
     st.title("👥 Daftar Akun User")
     df_user = ambil_daftar_user()
 
