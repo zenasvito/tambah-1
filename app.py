@@ -478,7 +478,7 @@ HEADERS = {
 STORE_NAME_TO_ID = {v: k for k, v in STORE_MAPPING.items()}
 
 @st.cache_data(ttl=300)
-def fetch_deals(store_id=None, title=None, min_metacritic=0, max_pages=3, page_size=60):
+def fetch_deals(store_id=None, title=None, max_pages=3, page_size=60):
     all_deals = []
     for page in range(max_pages):
         params = {
@@ -491,8 +491,6 @@ def fetch_deals(store_id=None, title=None, min_metacritic=0, max_pages=3, page_s
             params["storeID"] = store_id
         if title:
             params["title"] = title
-        if min_metacritic > 0:
-            params["metacritic"] = min_metacritic
 
         try:
             r = requests.get(
@@ -567,8 +565,6 @@ def process_deals(raw_data):
             "Mulai Diskon": waktu_mulai_diskon.strftime("%d %b %Y, %H:%M"),
             "Status Diskon": status_urgensi,
             "Link Beli": link_toko,
-            "Metacritic": int(item.get('metacriticScore', 0)),
-            "Skor Kelayakan (0-10)": float(item.get('dealRating', 0)),
             "Fitur_Konten": f"{item['title']} {nama_toko}"
         })
     return pd.DataFrame(processed_data)
@@ -590,7 +586,7 @@ st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nR
 
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
 belum_diatur = info_akun is not None and info_akun[1] is None
-with st.sidebar.expander("Mengganti Pertanyaan Keamanan", expanded=belum_diatur):
+with st.sidebar.expander("🔐 Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
     with st.form(key="form_pertanyaan", clear_on_submit=True):
@@ -668,25 +664,22 @@ else:
     # MENU 1: SEMUA DISKON UTAMA
     # ------------------------------------------
     if menu_pilihan == "🎯 Semua Diskon Utama":
-        st.title("🎯 Daftar Diskon Utama & Filter Kualitas")
+        st.title("🎯 Daftar Diskon Utama")
         
         with st.expander("🛠️ Panel Filter Canggih", expanded=True):
             col1, col2 = st.columns(2)
             with col1:
                 search_query = st.text_input("🔍 Cari judul game:", "")
-                selected_store = st.selectbox("🏬 Filter Toko:", ["Semua Toko"] + list(STORE_MAPPING.values()))
             with col2:
-                min_metacritic = st.slider("⭐ Minimal Skor Metacritic:", 0, 100, 0, 5)
-                min_deal_rating = st.slider("📈 Minimal Skor Kelayakan:", 0.0, 10.0, 0.0, 0.5)
+                selected_store = st.selectbox("🏬 Filter Toko:", ["Semua Toko"] + list(STORE_MAPPING.values()))
             
         store_id = STORE_NAME_TO_ID.get(selected_store) if selected_store != "Semua Toko" else None
 
-        if store_id or search_query or min_metacritic > 0:
+        if store_id or search_query:
             with st.spinner("Mengambil data dari CheapShark..."):
                 raw_filtered = fetch_deals(
                     store_id=store_id,
                     title=search_query or None,
-                    min_metacritic=min_metacritic,
                     max_pages=3,
                 )
             df_filtered = process_deals(raw_filtered)
@@ -695,7 +688,6 @@ else:
 
         # filter yang tidak ada di API tetap di pandas
         if not df_filtered.empty:
-            df_filtered = df_filtered[df_filtered["Skor Kelayakan (0-10)"] >= min_deal_rating]
             if search_query:
                 df_filtered = df_filtered[
                     df_filtered["Judul Game"].str.contains(search_query, case=False, regex=False)
@@ -711,18 +703,17 @@ else:
             limit_tampil = st.number_input("Tampilkan jumlah game:", min_value=batas_min, max_value=total_data, value=min(100, total_data), step=1)
             df_display = df_filtered.head(limit_tampil)
             
-            hdr_cols = st.columns([1, 3.5, 1.5, 2, 1.5, 1, 1])
+            hdr_cols = st.columns([1, 3.5, 1.5, 2, 1.2, 1])
             with hdr_cols[0]: st.markdown("**Tampilan**")
             with hdr_cols[1]: st.markdown("**Judul Game**")
             with hdr_cols[2]: st.markdown("**Toko**")
             with hdr_cols[3]: st.markdown("**Harga (Rupiah)**")
-            with hdr_cols[4]: st.markdown("**Kualitas**")
-            with hdr_cols[5]: st.markdown("**Link Toko**")
-            with hdr_cols[6]: st.markdown("**Simpan**")
+            with hdr_cols[4]: st.markdown("**Link Toko**")
+            with hdr_cols[5]: st.markdown("**Simpan**")
             st.markdown("<hr style='margin: 0 0 10px 0; border: 1px solid #00ffcc;'>", unsafe_allow_html=True)
             
             for i, (_, row) in enumerate(df_display.iterrows()):
-                row_cols = st.columns([1, 3.5, 1.5, 2, 1.5, 1, 1])
+                row_cols = st.columns([1, 3.5, 1.5, 2, 1.2, 1])
                 
                 with row_cols[0]:
                     st.image(row["Gambar"], use_container_width=True)
@@ -742,12 +733,9 @@ else:
                         st.markdown(f"**Rp {int(row['Estimasi Rupiah (Rp)']):,}** <span style='color:#00ffcc; font-size:12px;'>({row['Hemat']})</span>", unsafe_allow_html=True)
                         
                 with row_cols[4]:
-                    st.markdown(f"⭐ {row['Metacritic']} <br> 📈 {row['Skor Kelayakan (0-10)']:.1f}", unsafe_allow_html=True)
+                    st.link_button("🔗", row["Link Beli"], use_container_width=True, help="Buka halaman toko")
                     
                 with row_cols[5]:
-                    st.link_button("🛒", row["Link Beli"], use_container_width=True, help="Buka halaman promo toko resmi")
-                    
-                with row_cols[6]:
                     unik_key = f"btn_wish_{row['Game_ID']}_{row['Toko']}_{i}"
                     if st.button("➕", key=unik_key, use_container_width=True, help="Masukkan game ini ke Wishlist"):
                         tambah_ke_wishlist(st.session_state['username'], row["Game_ID"], row["Judul Game"], row["Gambar"])
@@ -795,7 +783,7 @@ else:
                                 
                                 st.markdown(f"🏆 Termurah di **{toko_termurah}**")
                                 st.markdown(f"💰 **Rp {int(harga_sekarang_rp):,}**")
-                                st.link_button("ke Toko 🛒", link_redirect, use_container_width=True)
+                                st.link_button("Link Toko 🔗", link_redirect, use_container_width=True)
                             else:
                                 st.warning("Data harga belum tersedia untuk game ini.")
                                 
