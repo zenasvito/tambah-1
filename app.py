@@ -14,7 +14,7 @@ st.set_page_config(page_title="Pencari Diskon Game", page_icon="🎮", layout="w
 # ==========================================
 # 0. KONFIGURASI KURS, SESI & KONEKSI POSTGRESQL
 # ==========================================
-KURS_RUPIAH = 18000
+KURS_RUPIAH = 17000
 
 # Inisialisasi Session State untuk Login & Register
 DEFAULT_SESSION = {
