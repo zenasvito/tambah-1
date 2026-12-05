@@ -23,7 +23,19 @@ DEFAULT_SESSION = {
     "auth_page": "login",      # halaman awal: "login" atau "register"
     "prefill_username": "",    # username yang otomatis terisi saat pindah form
     "pesan_auth": None,        # (jenis, teks) yang tampil setelah pindah form
+    "role": None,              # "admin" atau "user"
+    "reset_username": None,    # akun yang sedang direset password-nya
 }
+
+# Pengaturan Lupa Password
+DAFTAR_PERTANYAAN = [
+    "Apa nama hewan peliharaan pertamamu?",
+    "Di kota mana kamu dilahirkan?",
+    "Apa nama sekolah dasarmu?",
+    "Apa judul game pertama yang kamu mainkan?",
+]
+MAKS_PERCOBAAN = 5      # batas salah menjawab pertanyaan keamanan
+MENIT_TERKUNCI = 15     # lama reset password dikunci
 for key, value in DEFAULT_SESSION.items():
     if key not in st.session_state:
         st.session_state[key] = value
@@ -55,6 +67,15 @@ def init_db():
                     password TEXT NOT NULL
                 );
             ''')
+            # Kolom tambahan (aman dijalankan pada tabel lama, data tidak hilang)
+            c.execute('''
+                ALTER TABLE users
+                    ADD COLUMN IF NOT EXISTS role VARCHAR(20) NOT NULL DEFAULT 'user',
+                    ADD COLUMN IF NOT EXISTS pertanyaan_keamanan TEXT,
+                    ADD COLUMN IF NOT EXISTS jawaban_keamanan TEXT,
+                    ADD COLUMN IF NOT EXISTS gagal_reset INTEGER NOT NULL DEFAULT 0,
+                    ADD COLUMN IF NOT EXISTS terkunci_sampai TIMESTAMPTZ;
+            ''')
             # Tabel Wishlist berbasis Username
             c.execute('''
                 CREATE TABLE IF NOT EXISTS user_wishlist (
@@ -79,13 +100,21 @@ init_db()
 # ==========================================
 # 1. FUNGSI CRUD DATABASE & OTENTIKASI
 # ==========================================
-def daftar_user(username, password):
+def hash_jawaban(jawaban):
+    # Jawaban tidak membedakan huruf besar/kecil
+    return hash_password(jawaban.strip().lower())
+
+def daftar_user(username, password, pertanyaan, jawaban):
     conn = get_db_connection()
     if conn is None:
         return False, "⚠️ Gagal terhubung ke database server."
     try:
         with conn.cursor() as c:
-            c.execute("INSERT INTO users (username, password) VALUES (%s, %s)", (username, hash_password(password)))
+            # role tidak diisi di sini, otomatis 'user'
+            c.execute(
+                "INSERT INTO users (username, password, pertanyaan_keamanan, jawaban_keamanan) VALUES (%s, %s, %s, %s)",
+                (username, hash_password(password), pertanyaan, hash_jawaban(jawaban))
+            )
             conn.commit()
         return True, "✅ Registrasi berhasil! Silakan login."
     except IntegrityError:
@@ -114,6 +143,81 @@ def cek_login(username, password):
     except Exception as e:
         st.error(f"⚠️ Terjadi kesalahan sistem: {e}")
         return "error"
+    finally:
+        conn.close()
+
+def ambil_info_user(username):
+    """Mengembalikan (role, pertanyaan_keamanan) atau None jika akun tidak ditemukan."""
+    conn = get_db_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as c:
+            c.execute("SELECT role, pertanyaan_keamanan FROM users WHERE username=%s", (username,))
+            return c.fetchone()
+    except Exception as e:
+        st.error(f"⚠️ Terjadi kesalahan sistem: {e}")
+        return None
+    finally:
+        conn.close()
+
+def simpan_pertanyaan(username, pertanyaan, jawaban):
+    conn = get_db_connection()
+    if conn is None:
+        return False
+    try:
+        with conn.cursor() as c:
+            c.execute(
+                "UPDATE users SET pertanyaan_keamanan=%s, jawaban_keamanan=%s WHERE username=%s",
+                (pertanyaan, hash_jawaban(jawaban), username)
+            )
+            conn.commit()
+        return True
+    except Exception as e:
+        conn.rollback()
+        st.error(f"⚠️ Gagal menyimpan pertanyaan keamanan: {e}")
+        return False
+    finally:
+        conn.close()
+
+def reset_password(username, jawaban, password_baru):
+    conn = get_db_connection()
+    if conn is None:
+        return False, "⚠️ Gagal terhubung ke database server."
+    try:
+        with conn.cursor() as c:
+            c.execute(
+                "SELECT jawaban_keamanan, gagal_reset, COALESCE(terkunci_sampai > NOW(), FALSE) "
+                "FROM users WHERE username=%s FOR UPDATE",
+                (username,)
+            )
+            data = c.fetchone()
+            if data is None or data[0] is None:
+                hasil = (False, "⚠️ Akun ini tidak bisa direset sendiri. Hubungi admin.")
+            elif data[2]:
+                hasil = (False, f"🔒 Terlalu banyak percobaan salah. Coba lagi dalam {MENIT_TERKUNCI} menit.")
+            elif data[0] != hash_jawaban(jawaban):
+                gagal = data[1] + 1
+                if gagal >= MAKS_PERCOBAAN:
+                    c.execute(
+                        "UPDATE users SET gagal_reset=0, terkunci_sampai=NOW() + %s * INTERVAL '1 minute' WHERE username=%s",
+                        (MENIT_TERKUNCI, username)
+                    )
+                    hasil = (False, f"🔒 Jawaban salah {MAKS_PERCOBAAN} kali. Reset dikunci {MENIT_TERKUNCI} menit.")
+                else:
+                    c.execute("UPDATE users SET gagal_reset=%s WHERE username=%s", (gagal, username))
+                    hasil = (False, f"❌ Jawaban salah. Sisa percobaan: {MAKS_PERCOBAAN - gagal}.")
+            else:
+                c.execute(
+                    "UPDATE users SET password=%s, gagal_reset=0, terkunci_sampai=NULL WHERE username=%s",
+                    (hash_password(password_baru), username)
+                )
+                hasil = (True, "✅ Password berhasil diubah! Silakan login dengan password baru.")
+            conn.commit()
+        return hasil
+    except Exception as e:
+        conn.rollback()
+        return False, f"⚠️ Terjadi kesalahan sistem: {e}"
     finally:
         conn.close()
 
@@ -187,6 +291,7 @@ def pindah_halaman_auth(halaman, username="", pesan=None):
     st.session_state["auth_page"] = halaman
     st.session_state["prefill_username"] = username
     st.session_state["pesan_auth"] = pesan
+    st.session_state["reset_username"] = None
     st.rerun()
 
 def tampilkan_pesan_auth():
@@ -213,6 +318,10 @@ def halaman_login():
         else:
             hasil = cek_login(username, password)
             if hasil == "berhasil":
+                info = ambil_info_user(username)
+                if info is None:
+                    st.stop()
+                st.session_state["role"] = info[0]
                 st.session_state["logged_in"] = True
                 st.session_state["username"] = username
                 st.session_state["prefill_username"] = ""
@@ -226,6 +335,9 @@ def halaman_login():
             elif hasil == "password_salah":
                 st.error("❌ Password salah.")
 
+    if st.button("❓ Lupa Password?", use_container_width=True):
+        pindah_halaman_auth("lupa", username)
+
     st.caption("Belum punya akun?")
     if st.button("📝 Daftar Akun Baru", use_container_width=True):
         pindah_halaman_auth("register")
@@ -238,10 +350,12 @@ def halaman_register():
         username = st.text_input("Pilih Username:", value=st.session_state["prefill_username"]).strip()
         password = st.text_input("Pilih Password:", type="password")
         konfirmasi = st.text_input("Ulangi Password:", type="password")
+        pertanyaan = st.selectbox("Pertanyaan Keamanan (untuk lupa password):", DAFTAR_PERTANYAAN)
+        jawaban = st.text_input("Jawaban:").strip()
         submit = st.form_submit_button("Daftar Sekarang 📋", use_container_width=True)
 
     if submit:
-        if not username or not password or not konfirmasi:
+        if not username or not password or not konfirmasi or not jawaban:
             st.warning("⚠️ Semua kolom wajib diisi.")
         elif len(username) < 3:
             st.warning("⚠️ Username minimal 3 karakter.")
@@ -250,7 +364,7 @@ def halaman_register():
         elif password != konfirmasi:
             st.warning("⚠️ Konfirmasi password tidak cocok.")
         else:
-            sukses, pesan = daftar_user(username, password)
+            sukses, pesan = daftar_user(username, password, pertanyaan, jawaban)
             if sukses:
                 pindah_halaman_auth("login", username, ("success", pesan))
             else:
@@ -260,15 +374,66 @@ def halaman_register():
     if st.button("🔑 Kembali ke Login", use_container_width=True):
         pindah_halaman_auth("login")
 
-# GERBANG LOGIN: selama belum login, hanya form login/register yang tampil
+def halaman_lupa_password():
+    st.subheader("❓ Lupa Password")
+    username = st.session_state["reset_username"]
+
+    if username is None:
+        # Langkah 1: cari akun
+        with st.form(key="form_cari_akun"):
+            cari = st.text_input("Username:", value=st.session_state["prefill_username"]).strip()
+            submit = st.form_submit_button("Lanjut ➡️", use_container_width=True)
+        if submit:
+            info = ambil_info_user(cari) if cari else None
+            if not cari:
+                st.warning("⚠️ Harap isi username.")
+            elif info is None:
+                st.error("❌ Username tidak ditemukan.")
+            elif info[1] is None:
+                st.info("Akun ini belum memiliki pertanyaan keamanan. Hubungi admin untuk reset password.")
+            else:
+                st.session_state["reset_username"] = cari
+                st.rerun()
+    else:
+        # Langkah 2: jawab pertanyaan dan buat password baru
+        info = ambil_info_user(username)
+        if info is None:
+            pindah_halaman_auth("login")
+        st.write(f"Akun: **{username}**")
+        st.info(info[1])
+        with st.form(key="form_reset"):
+            jawaban = st.text_input("Jawaban:").strip()
+            password_baru = st.text_input("Password Baru:", type="password")
+            konfirmasi = st.text_input("Ulangi Password Baru:", type="password")
+            submit = st.form_submit_button("Ubah Password 🔁", use_container_width=True)
+        if submit:
+            if not jawaban or not password_baru or not konfirmasi:
+                st.warning("⚠️ Semua kolom wajib diisi.")
+            elif len(password_baru) < 6:
+                st.warning("⚠️ Password minimal 6 karakter.")
+            elif password_baru != konfirmasi:
+                st.warning("⚠️ Konfirmasi password tidak cocok.")
+            else:
+                sukses, pesan = reset_password(username, jawaban, password_baru)
+                if sukses:
+                    pindah_halaman_auth("login", username, ("success", pesan))
+                else:
+                    st.error(pesan)
+
+    if st.button("🔑 Kembali ke Login", use_container_width=True):
+        pindah_halaman_auth("login")
+
+# GERBANG LOGIN: selama belum login, hanya form login/register/lupa password yang tampil
 if not st.session_state["logged_in"]:
     _, kolom_tengah, _ = st.columns([1, 1.5, 1])
     with kolom_tengah:
         st.title("🎮 Pencari Diskon Game")
         if st.session_state["auth_page"] == "login":
             halaman_login()
-        else:
+        elif st.session_state["auth_page"] == "register":
             halaman_register()
+        else:
+            halaman_lupa_password()
     st.stop()
 
 STORE_MAPPING = {
@@ -392,7 +557,28 @@ df = process_deals(raw_data)
 st.sidebar.title("🎮 Menu Aplikasi")
 
 # Tampilan Profil Pengguna di Sidebar
-st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**")
+label_role = "🛡️ Admin" if st.session_state["role"] == "admin" else "🎮 User"
+st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nRole: **{label_role}**")
+
+# Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
+info_akun = ambil_info_user(st.session_state["username"])
+belum_diatur = info_akun is not None and info_akun[1] is None
+with st.sidebar.expander("🔐 Pertanyaan Keamanan", expanded=belum_diatur):
+    if belum_diatur:
+        st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
+    with st.form(key="form_pertanyaan", clear_on_submit=True):
+        password_sekarang = st.text_input("Password saat ini:", type="password")
+        pertanyaan_baru = st.selectbox("Pertanyaan:", DAFTAR_PERTANYAAN)
+        jawaban_baru = st.text_input("Jawaban:").strip()
+        simpan = st.form_submit_button("Simpan", use_container_width=True)
+    if simpan:
+        if not password_sekarang or not jawaban_baru:
+            st.warning("⚠️ Semua kolom wajib diisi.")
+        elif cek_login(st.session_state["username"], password_sekarang) != "berhasil":
+            st.error("❌ Password salah.")
+        elif simpan_pertanyaan(st.session_state["username"], pertanyaan_baru, jawaban_baru):
+            st.success("✅ Pertanyaan keamanan disimpan.")
+
 if st.sidebar.button("🚪 Logout", use_container_width=True):
     for key, value in DEFAULT_SESSION.items():
         st.session_state[key] = value
