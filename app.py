@@ -8,16 +8,25 @@ from psycopg2 import IntegrityError
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
+# set_page_config diletakkan paling awal, sebelum perintah Streamlit lainnya
+st.set_page_config(page_title="Pencari Diskon Game", page_icon="🎮", layout="wide")
+
 # ==========================================
 # 0. KONFIGURASI KURS, SESI & KONEKSI POSTGRESQL
 # ==========================================
 KURS_RUPIAH = 18000
 
-# Inisialisasi Session State untuk Login
-if 'logged_in' not in st.session_state:
-    st.session_state['logged_in'] = False
-if 'username' not in st.session_state:
-    st.session_state['username'] = None
+# Inisialisasi Session State untuk Login & Register
+DEFAULT_SESSION = {
+    "logged_in": False,
+    "username": None,
+    "auth_page": "login",      # halaman awal: "login" atau "register"
+    "prefill_username": "",    # username yang otomatis terisi saat pindah form
+    "pesan_auth": None,        # (jenis, teks) yang tampil setelah pindah form
+}
+for key, value in DEFAULT_SESSION.items():
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 # Fungsi Enkripsi Password (SHA-256)
 def hash_password(password):
@@ -78,7 +87,7 @@ def daftar_user(username, password):
         with conn.cursor() as c:
             c.execute("INSERT INTO users (username, password) VALUES (%s, %s)", (username, hash_password(password)))
             conn.commit()
-        return True, "✅ Registrasi berhasil! Silakan login pada tab Login."
+        return True, "✅ Registrasi berhasil! Silakan login."
     except IntegrityError:
         conn.rollback()
         return False, "⚠️ Username sudah digunakan. Silakan pilih username lain."
@@ -89,16 +98,22 @@ def daftar_user(username, password):
         conn.close()
 
 def cek_login(username, password):
+    """Mengembalikan: 'berhasil', 'belum_terdaftar', 'password_salah', atau 'error'."""
     conn = get_db_connection()
     if conn is None:
-        return False
+        return "error"
     try:
         with conn.cursor() as c:
-            c.execute("SELECT username FROM users WHERE username=%s AND password=%s", (username, hash_password(password)))
+            c.execute("SELECT password FROM users WHERE username=%s", (username,))
             user = c.fetchone()
-        return user is not None
-    except Exception:
-        return False
+        if user is None:
+            return "belum_terdaftar"
+        if user[0] != hash_password(password):
+            return "password_salah"
+        return "berhasil"
+    except Exception as e:
+        st.error(f"⚠️ Terjadi kesalahan sistem: {e}")
+        return "error"
     finally:
         conn.close()
 
@@ -155,10 +170,8 @@ def hapus_dari_wishlist(username, game_id):
         conn.close()
 
 # ==========================================
-# 2. PENGATURAN HALAMAN WEB & TEMA
+# 2. TEMA & HALAMAN LOGIN / REGISTER
 # ==========================================
-st.set_page_config(page_title="Pencari Diskon Game", page_icon="🎮", layout="wide")
-
 st.markdown("""
     <style>
     .main { background-color: #121212; }
@@ -169,6 +182,94 @@ st.markdown("""
     hr { border-color: #262730; }
     </style>
 """, unsafe_allow_html=True)
+
+def pindah_halaman_auth(halaman, username="", pesan=None):
+    st.session_state["auth_page"] = halaman
+    st.session_state["prefill_username"] = username
+    st.session_state["pesan_auth"] = pesan
+    st.rerun()
+
+def tampilkan_pesan_auth():
+    if st.session_state["pesan_auth"]:
+        jenis, teks = st.session_state["pesan_auth"]
+        if jenis == "success":
+            st.success(teks)
+        else:
+            st.info(teks)
+        st.session_state["pesan_auth"] = None
+
+def halaman_login():
+    st.subheader("🔑 Masuk ke Akun Kamu")
+    tampilkan_pesan_auth()
+
+    with st.form(key="form_login"):
+        username = st.text_input("Username:", value=st.session_state["prefill_username"]).strip()
+        password = st.text_input("Password:", type="password")
+        submit = st.form_submit_button("Masuk 🚀", use_container_width=True)
+
+    if submit:
+        if not username or not password:
+            st.warning("⚠️ Harap isi username dan password.")
+        else:
+            hasil = cek_login(username, password)
+            if hasil == "berhasil":
+                st.session_state["logged_in"] = True
+                st.session_state["username"] = username
+                st.session_state["prefill_username"] = ""
+                st.rerun()
+            elif hasil == "belum_terdaftar":
+                # Akun tidak ada -> otomatis diarahkan ke form register
+                pindah_halaman_auth(
+                    "register", username,
+                    ("info", f"Akun '{username}' belum terdaftar. Silakan daftar terlebih dahulu.")
+                )
+            elif hasil == "password_salah":
+                st.error("❌ Password salah.")
+
+    st.caption("Belum punya akun?")
+    if st.button("📝 Daftar Akun Baru", use_container_width=True):
+        pindah_halaman_auth("register")
+
+def halaman_register():
+    st.subheader("📝 Buat Akun Baru")
+    tampilkan_pesan_auth()
+
+    with st.form(key="form_daftar"):
+        username = st.text_input("Pilih Username:", value=st.session_state["prefill_username"]).strip()
+        password = st.text_input("Pilih Password:", type="password")
+        konfirmasi = st.text_input("Ulangi Password:", type="password")
+        submit = st.form_submit_button("Daftar Sekarang 📋", use_container_width=True)
+
+    if submit:
+        if not username or not password or not konfirmasi:
+            st.warning("⚠️ Semua kolom wajib diisi.")
+        elif len(username) < 3:
+            st.warning("⚠️ Username minimal 3 karakter.")
+        elif len(password) < 6:
+            st.warning("⚠️ Password minimal 6 karakter.")
+        elif password != konfirmasi:
+            st.warning("⚠️ Konfirmasi password tidak cocok.")
+        else:
+            sukses, pesan = daftar_user(username, password)
+            if sukses:
+                pindah_halaman_auth("login", username, ("success", pesan))
+            else:
+                st.error(pesan)
+
+    st.caption("Sudah punya akun?")
+    if st.button("🔑 Kembali ke Login", use_container_width=True):
+        pindah_halaman_auth("login")
+
+# GERBANG LOGIN: selama belum login, hanya form login/register yang tampil
+if not st.session_state["logged_in"]:
+    _, kolom_tengah, _ = st.columns([1, 1.5, 1])
+    with kolom_tengah:
+        st.title("🎮 Pencari Diskon Game")
+        if st.session_state["auth_page"] == "login":
+            halaman_login()
+        else:
+            halaman_register()
+    st.stop()
 
 STORE_MAPPING = {
     "1": "Steam", "2": "GamersGate", "3": "GreenManGaming", "7": "GOG", 
@@ -221,6 +322,21 @@ def fetch_deals(store_id=None, title=None, min_metacritic=0, max_pages=3, page_s
 
     # hilangkan duplikat
     return list({d["dealID"]: d for d in all_deals}.values())
+
+
+@st.cache_data(ttl=300)
+def fetch_game_prices(game_id):
+    """Mengambil daftar harga satu game di berbagai toko (dipakai halaman Wishlist)."""
+    try:
+        r = requests.get(
+            "https://www.cheapshark.com/api/1.0/games",
+            params={"id": game_id}, headers=HEADERS, timeout=15
+        )
+        if r.status_code != 200:
+            return None
+        return r.json()
+    except Exception:
+        return None
 
 
 def process_deals(raw_data):
@@ -276,15 +392,11 @@ df = process_deals(raw_data)
 st.sidebar.title("🎮 Menu Aplikasi")
 
 # Tampilan Profil Pengguna di Sidebar
-if st.session_state['logged_in']:
-    st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**")
-    if st.sidebar.button("🚪 Logout", use_container_width=True):
-        st.session_state['logged_in'] = False
-        st.session_state['username'] = None
-        st.toast("Anda telah berhasil logout.", icon="ℹ️")
-        st.rerun()
-else:
-    st.sidebar.info("🔒 Anda belum login. Masuk untuk menggunakan fitur Wishlist.")
+st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**")
+if st.sidebar.button("🚪 Logout", use_container_width=True):
+    for key, value in DEFAULT_SESSION.items():
+        st.session_state[key] = value
+    st.rerun()
 
 st.sidebar.markdown("---")
 
@@ -392,10 +504,7 @@ else:
                 with row_cols[6]:
                     unik_key = f"btn_wish_{row['Game_ID']}_{row['Toko']}_{i}"
                     if st.button("➕", key=unik_key, use_container_width=True, help="Masukkan game ini ke Wishlist"):
-                        if st.session_state['logged_in']:
-                            tambah_ke_wishlist(st.session_state['username'], row["Game_ID"], row["Judul Game"], row["Gambar"])
-                        else:
-                            st.toast("⚠️ Silakan login di menu '💖 Wishlist Saya' terlebih dahulu untuk menyimpan game!", icon="🔒")
+                        tambah_ke_wishlist(st.session_state['username'], row["Game_ID"], row["Judul Game"], row["Gambar"])
                         
                 st.markdown("<hr style='margin: 8px 0; border: 0.5px solid #262730;'>", unsafe_allow_html=True)
 
@@ -404,104 +513,52 @@ else:
     # ------------------------------------------
     elif menu_pilihan == "💖 Wishlist Saya":
         st.title("💖 Wishlist Game Incaran")
+        st.markdown(f"### *Selamat datang di koleksi game impianmu, **{st.session_state['username']}**!*")
         
-        if not st.session_state['logged_in']:
-            st.info("🔒 **Halaman Khusus Member.** Silakan login atau buat akun baru terlebih dahulu untuk mengakses fitur Wishlist.")
-            
-            tab_login, tab_daftar = st.tabs(["🔑 Login Akun", "📝 Daftar Akun Baru"])
-            
-            with tab_login:
-                st.write("### Masuk ke Akun Kamu")
-                # Menggunakan st.form untuk Login
-                with st.form(key="form_login"):
-                    login_user = st.text_input("Username:")
-                    login_pass = st.text_input("Password:", type="password")
-                    
-                    submit_login = st.form_submit_button("Masuk 🚀", use_container_width=True)
-                    
-                    if submit_login:
-                        if login_user and login_pass:
-                            if cek_login(login_user, login_pass):
-                                st.session_state['logged_in'] = True
-                                st.session_state['username'] = login_user
-                                st.success(f"Selamat datang kembali, {login_user}!")
-                                st.rerun()
-                            else:
-                                st.error("❌ Username atau Password salah.")
-                        else:
-                            st.warning("⚠️ Harap isi username dan password.")
-                        
-            with tab_daftar:
-                st.write("### Buat Akun Baru")
-                # Menggunakan st.form untuk Pendaftaran
-                with st.form(key="form_daftar"):
-                    reg_user = st.text_input("Pilih Username Baru:")
-                    reg_pass = st.text_input("Pilih Password:", type="password")
-                    reg_pass_conf = st.text_input("Ulangi Password:", type="password")
-                    
-                    submit_daftar = st.form_submit_button("Daftar Sekarang 📋", use_container_width=True)
-                    
-                    if submit_daftar:
-                        # Pengecekan ditambahkan untuk ketiga variabel
-                        if reg_user and reg_pass and reg_pass_conf:
-                            if reg_pass == reg_pass_conf:
-                                sukses, pesan = daftar_user(reg_user, reg_pass)
-                                if sukses:
-                                    st.success(pesan)
-                                else:
-                                    st.error(pesan)
-                            else:
-                                st.warning("⚠️ Konfirmasi password tidak cocok.")
-                        else:
-                            st.warning("⚠️ Semua kolom wajib diisi.")
-
+        db_wishlist = ambil_wishlist(st.session_state['username'])
+        
+        if db_wishlist.empty:
+            st.info("Wishlist kamu masih kosong. Silakan tambahkan game incaran dari menu '🎯 Semua Diskon Utama'.")
         else:
-            st.markdown(f"### *Selamat datang di koleksi game impianmu, **{st.session_state['username']}**!*")
+            st.success(f"Terdapat **{len(db_wishlist)} game** di dalam wishlist pribadi kamu.")
             
-            db_wishlist = ambil_wishlist(st.session_state['username'])
-            
-            if db_wishlist.empty:
-                st.info("Wishlist kamu masih kosong. Silakan tambahkan game incaran dari menu '🎯 Semua Diskon Utama'.")
-            else:
-                st.success(f"Terdapat **{len(db_wishlist)} game** di dalam wishlist pribadi kamu.")
-                
-                kolom_per_baris = 3
-                for i in range(0, len(db_wishlist), kolom_per_baris):
-                    cols = st.columns(kolom_per_baris)
-                    for j, col in enumerate(cols):
-                        if i + j < len(db_wishlist):
-                            row = db_wishlist.iloc[i + j]
-                            game_id_wishlist = row['game_id']
+            kolom_per_baris = 3
+            for i in range(0, len(db_wishlist), kolom_per_baris):
+                cols = st.columns(kolom_per_baris)
+                for j, col in enumerate(cols):
+                    if i + j < len(db_wishlist):
+                        row = db_wishlist.iloc[i + j]
+                        game_id_wishlist = row['game_id']
+                        
+                        with col:
+                            st.markdown(f"""
+                            <div style="background-color:#1a1a2e; padding:15px; border-radius:10px; border:1px solid #00ffcc; margin-bottom:15px; text-align:center;">
+                                <img src="{row['gambar']}" style="width:100%; height:120px; object-fit:cover; border-radius:8px; margin-bottom:10px;">
+                                <h4 style="color:#ffffff; font-size:16px; margin:0 0 10px 0;">{row['judul']}</h4>
+                            </div>
+                            """, unsafe_allow_html=True)
                             
-                            with col:
-                                st.markdown(f"""
-                                <div style="background-color:#1a1a2e; padding:15px; border-radius:10px; border:1px solid #00ffcc; margin-bottom:15px; text-align:center;">
-                                    <img src="{row['gambar']}" style="width:100%; height:120px; object-fit:cover; border-radius:8px; margin-bottom:10px;">
-                                    <h4 style="color:#ffffff; font-size:16px; margin:0 0 10px 0;">{row['judul']}</h4>
-                                </div>
-                                """, unsafe_allow_html=True)
+                            with st.spinner("Mengecek harga live..."):
+                                live_data = fetch_game_prices(game_id_wishlist)
+                            
+                            if live_data and live_data.get('deals'):
+                                termurah = min(live_data['deals'], key=lambda d: float(d['price']))
+                                toko_termurah = STORE_MAPPING.get(str(termurah['storeID']), "Toko Lain")
+                                harga_sekarang_rp = float(termurah['price']) * KURS_RUPIAH
+                                link_redirect = f"https://www.cheapshark.com/redirect?dealID={termurah['dealID']}"
                                 
-                                with st.spinner("Mengecek harga live..."):
-                                    live_data = fetch_game_prices(game_id_wishlist)
+                                st.markdown(f"🏆 Termurah di **{toko_termurah}**")
+                                st.markdown(f"💰 **Rp {int(harga_sekarang_rp):,}**")
+                                st.link_button("Beli Sekarang 🛒", link_redirect, use_container_width=True)
+                            else:
+                                st.warning("Data harga belum tersedia untuk game ini.")
                                 
-                                if live_data and 'deals' in live_data and len(live_data['deals']) > 0:
-                                    termurah = live_data['deals'][0] 
-                                    toko_termurah = STORE_MAPPING.get(str(termurah['storeID']), "Toko Lain")
-                                    harga_sekarang_rp = float(termurah['price']) * KURS_RUPIAH
-                                    link_redirect = f"https://www.cheapshark.com/redirect?dealID={termurah['dealID']}"
-                                    
-                                    st.markdown(f"🏆 Termurah di **{toko_termurah}**")
-                                    st.markdown(f"💰 **Rp {int(harga_sekarang_rp):,}**")
-                                    st.link_button("Beli Sekarang 🛒", link_redirect, use_container_width=True)
-                                else:
-                                    st.warning("Sedang tidak ada promo untuk game ini.")
-                                    
-                                if st.button("🗑️ Hapus", key=f"del_{game_id_wishlist}_{i+j}", use_container_width=True):
-                                    hapus_dari_wishlist(st.session_state['username'], game_id_wishlist)
-                                    st.rerun()
+                            if st.button("🗑️ Hapus", key=f"del_{game_id_wishlist}_{i+j}", use_container_width=True):
+                                hapus_dari_wishlist(st.session_state['username'], game_id_wishlist)
+                                st.rerun()
 
     # ------------------------------------------
-    # MENU 5: CARI GAME SERUPA 
+    # MENU 3: CARI GAME SERUPA 
     # ------------------------------------------
     elif menu_pilihan == "🤖 Cari Game Serupa":
         st.title("🤖 Cari Alternatif Game Serupa")
