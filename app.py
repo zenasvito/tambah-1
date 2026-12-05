@@ -717,7 +717,7 @@ else:
             with hdr_cols[2]: st.markdown("**Toko**")
             with hdr_cols[3]: st.markdown("**Harga (Rupiah)**")
             with hdr_cols[4]: st.markdown("**Kualitas**")
-            with hdr_cols[5]: st.markdown("**Beli**")
+            with hdr_cols[5]: st.markdown("**Link Toko**")
             with hdr_cols[6]: st.markdown("**Simpan**")
             st.markdown("<hr style='margin: 0 0 10px 0; border: 1px solid #00ffcc;'>", unsafe_allow_html=True)
             
@@ -795,7 +795,7 @@ else:
                                 
                                 st.markdown(f"🏆 Termurah di **{toko_termurah}**")
                                 st.markdown(f"💰 **Rp {int(harga_sekarang_rp):,}**")
-                                st.link_button("Beli Sekarang 🛒", link_redirect, use_container_width=True)
+                                st.link_button("ke Toko 🛒", link_redirect, use_container_width=True)
                             else:
                                 st.warning("Data harga belum tersedia untuk game ini.")
                                 
