@@ -563,7 +563,7 @@ st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nR
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
 info_akun = ambil_info_user(st.session_state["username"])
 belum_diatur = info_akun is not None and info_akun[1] is None
-with st.sidebar.expander("🔐 Mengganti Pertanyaan Keamanan", expanded=belum_diatur):
+with st.sidebar.expander("Mengganti Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
     with st.form(key="form_pertanyaan", clear_on_submit=True):
