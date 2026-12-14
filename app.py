@@ -14,7 +14,7 @@ st.set_page_config(page_title="Pencari Diskon Game", page_icon="🎮", layout="w
 # ==========================================
 # 0. KONFIGURASI KURS, SESI & KONEKSI POSTGRESQL
 # ==========================================
-KURS_RUPIAH = 17000
+KURS_RUPIAH = 18000
 
 # Inisialisasi Session State untuk Login & Register
 DEFAULT_SESSION = {
@@ -25,6 +25,7 @@ DEFAULT_SESSION = {
     "pesan_auth": None,
     "role": None,
     "reset_username": None,
+    "pesan_admin": None,
 }
 
 # Pengaturan Lupa Password
@@ -244,6 +245,30 @@ def ambil_daftar_user():
     except Exception as e:
         st.error(f"⚠️ Gagal mengambil daftar akun: {e}")
         return None
+    finally:
+        conn.close()
+
+def jadikan_admin(admin_username, target_username):
+    """Menaikkan akun ber-role 'user' menjadi 'admin'. Hak admin dicek ulang langsung di database."""
+    conn = get_db_connection()
+    if conn is None:
+        return False, "⚠️ Gagal terhubung ke database server."
+    try:
+        with conn.cursor() as c:
+            c.execute(
+                "UPDATE users SET role='admin' "
+                "WHERE username=%s AND role='user' "
+                "AND EXISTS (SELECT 1 FROM users WHERE username=%s AND role='admin')",
+                (target_username, admin_username)
+            )
+            berhasil = c.rowcount == 1
+            conn.commit()
+        if berhasil:
+            return True, f"✅ Akun '{target_username}' sekarang menjadi admin."
+        return False, "⚠️ Gagal: akun tidak ditemukan, sudah admin, atau Anda bukan admin."
+    except Exception as e:
+        conn.rollback()
+        return False, f"⚠️ Terjadi kesalahan sistem: {e}"
     finally:
         conn.close()
 
@@ -638,6 +663,10 @@ if not is_admin:
 # Diletakkan di luar pengecekan API agar tetap bisa dibuka saat CheapShark gangguan
 if is_admin:
     st.title("👥 Daftar Akun User")
+    if st.session_state["pesan_admin"]:
+        jenis, teks = st.session_state["pesan_admin"]
+        st.success(teks) if jenis == "success" else st.error(teks)
+        st.session_state["pesan_admin"] = None
     df_user = ambil_daftar_user()
 
     if df_user is not None:
@@ -645,6 +674,7 @@ if is_admin:
             st.info("Belum ada akun user yang terdaftar.")
         else:
             st.metric("Total Akun User", len(df_user))
+            daftar_username = list(df_user["Username"])
             cari_user = st.text_input("🔍 Cari username:").strip()
             if cari_user:
                 df_user = df_user[df_user["Username"].str.contains(cari_user, case=False, regex=False)]
@@ -657,6 +687,23 @@ if is_admin:
                     use_container_width=True,
                     column_config={"Pertanyaan Keamanan": st.column_config.CheckboxColumn("Pertanyaan Keamanan")}
                 )
+
+            st.markdown("---")
+            st.subheader("🛡️ Jadikan Admin")
+            st.caption("Pilih akun user yang akan dijadikan admin. Admin baru dapat mengelola akun user, tetapi tidak dapat memakai fitur diskon dan wishlist.")
+            with st.form(key="form_jadikan_admin", clear_on_submit=True):
+                akun_dipilih = st.selectbox("Pilih akun:", daftar_username)
+                password_admin = st.text_input("Password Anda (konfirmasi):", type="password")
+                submit_admin = st.form_submit_button("Jadikan Admin", use_container_width=True)
+            if submit_admin:
+                if not password_admin:
+                    st.warning("⚠️ Masukkan password Anda untuk konfirmasi.")
+                elif cek_login(st.session_state["username"], password_admin) != "berhasil":
+                    st.error("❌ Password salah.")
+                else:
+                    sukses, pesan = jadikan_admin(st.session_state["username"], akun_dipilih)
+                    st.session_state["pesan_admin"] = ("success" if sukses else "error", pesan)
+                    st.rerun()
 elif df.empty:
     st.error("⚠️ Gagal memuat data dari API CheapShark. Periksa koneksi internet atau coba kembali beberapa saat lagi.")
 else:
