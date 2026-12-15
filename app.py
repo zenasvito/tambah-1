@@ -606,12 +606,12 @@ if info_akun is not None:
     st.session_state["role"] = info_akun[0]
 is_admin = st.session_state["role"] == "admin"
 
-label_role = "🛡️ Admin" if is_admin else "🎮 User"
-st.sidebar.success(f"👤 Login sebagai: **{st.session_state['username']}**\n\nRole: **{label_role}**")
+label_akun = "Admin" if is_admin else "User"
+st.sidebar.success(f"{label_akun} = **{st.session_state['username']}**")
 
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
 belum_diatur = info_akun is not None and info_akun[1] is None
-with st.sidebar.expander("🔐 Pertanyaan Keamanan", expanded=belum_diatur):
+with st.sidebar.expander("Ganti Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
     with st.form(key="form_pertanyaan", clear_on_submit=True):
@@ -647,6 +647,46 @@ menu_pilihan = st.sidebar.radio("PILIH HALAMAN:", daftar_menu)
 
 st.sidebar.markdown("---")
 st.sidebar.caption("Data terintegrasi real-time & Database cloud PostgreSQL.")
+
+KOLOM_GAME = [1, 3.5, 1.5, 2, 1.2, 1]
+MAKS_REKOMENDASI = 20
+
+def tampilkan_header_game():
+    hdr_cols = st.columns(KOLOM_GAME)
+    for kolom, judul in zip(hdr_cols, ["Tampilan", "Judul Game", "Toko", "Harga (Rupiah)", "Link Toko", "Simpan"]):
+        with kolom:
+            st.markdown(f"**{judul}**")
+    st.markdown("<hr style='margin: 0 0 10px 0; border: 1px solid #00ffcc;'>", unsafe_allow_html=True)
+
+def tampilkan_baris_game(row, i, awalan_key):
+    row_cols = st.columns(KOLOM_GAME)
+
+    with row_cols[0]:
+        st.image(row["Gambar"], use_container_width=True)
+
+    with row_cols[1]:
+        st.markdown(f"**{row['Judul Game']}**")
+        st.caption(f"{row['Status Diskon']}")
+
+    with row_cols[2]:
+        st.write(row["Toko"])
+
+    with row_cols[3]:
+        if row["Harga Diskon ($)"] == 0:
+            st.markdown("<span style='color:#ff4b4b; font-weight:bold;'>GRATIS! 🎁</span>", unsafe_allow_html=True)
+        else:
+            st.markdown(f"~~Rp {int(row['Harga Normal'] * KURS_RUPIAH):,}~~")
+            st.markdown(f"**Rp {int(row['Estimasi Rupiah (Rp)']):,}** <span style='color:#00ffcc; font-size:12px;'>({row['Hemat']})</span>", unsafe_allow_html=True)
+
+    with row_cols[4]:
+        st.link_button("🔗", row["Link Beli"], use_container_width=True, help="Buka halaman toko")
+
+    with row_cols[5]:
+        unik_key = f"{awalan_key}_{row['Game_ID']}_{row['Toko']}_{i}"
+        if st.button("➕", key=unik_key, use_container_width=True, help="Masukkan game ini ke Wishlist"):
+            tambah_ke_wishlist(st.session_state['username'], row["Game_ID"], row["Judul Game"], row["Gambar"])
+
+    st.markdown("<hr style='margin: 8px 0; border: 0.5px solid #262730;'>", unsafe_allow_html=True)
 
 # Data diskon hanya diambil untuk akun user
 if not is_admin:
@@ -750,51 +790,16 @@ else:
             limit_tampil = st.number_input("Tampilkan jumlah game:", min_value=batas_min, max_value=total_data, value=min(100, total_data), step=1)
             df_display = df_filtered.head(limit_tampil)
             
-            hdr_cols = st.columns([1, 3.5, 1.5, 2, 1.2, 1])
-            with hdr_cols[0]: st.markdown("**Tampilan**")
-            with hdr_cols[1]: st.markdown("**Judul Game**")
-            with hdr_cols[2]: st.markdown("**Toko**")
-            with hdr_cols[3]: st.markdown("**Harga (Rupiah)**")
-            with hdr_cols[4]: st.markdown("**Link Toko**")
-            with hdr_cols[5]: st.markdown("**Simpan**")
-            st.markdown("<hr style='margin: 0 0 10px 0; border: 1px solid #00ffcc;'>", unsafe_allow_html=True)
+            tampilkan_header_game()
             
             for i, (_, row) in enumerate(df_display.iterrows()):
-                row_cols = st.columns([1, 3.5, 1.5, 2, 1.2, 1])
-                
-                with row_cols[0]:
-                    st.image(row["Gambar"], use_container_width=True)
-                    
-                with row_cols[1]:
-                    st.markdown(f"**{row['Judul Game']}**")
-                    st.caption(f"{row['Status Diskon']}")
-                    
-                with row_cols[2]:
-                    st.write(row["Toko"])
-                    
-                with row_cols[3]:
-                    if row["Harga Diskon ($)"] == 0:
-                        st.markdown("<span style='color:#ff4b4b; font-weight:bold;'>GRATIS! 🎁</span>", unsafe_allow_html=True)
-                    else:
-                        st.markdown(f"~~Rp {int(row['Harga Normal'] * KURS_RUPIAH):,}~~")
-                        st.markdown(f"**Rp {int(row['Estimasi Rupiah (Rp)']):,}** <span style='color:#00ffcc; font-size:12px;'>({row['Hemat']})</span>", unsafe_allow_html=True)
-                        
-                with row_cols[4]:
-                    st.link_button("🔗", row["Link Beli"], use_container_width=True, help="Buka halaman toko")
-                    
-                with row_cols[5]:
-                    unik_key = f"btn_wish_{row['Game_ID']}_{row['Toko']}_{i}"
-                    if st.button("➕", key=unik_key, use_container_width=True, help="Masukkan game ini ke Wishlist"):
-                        tambah_ke_wishlist(st.session_state['username'], row["Game_ID"], row["Judul Game"], row["Gambar"])
-                        
-                st.markdown("<hr style='margin: 8px 0; border: 0.5px solid #262730;'>", unsafe_allow_html=True)
+                tampilkan_baris_game(row, i, "btn_wish")
 
     # ------------------------------------------
     # MENU 2 (USER): WISHLIST
     # ------------------------------------------
     elif menu_pilihan == MENU_WISHLIST:
         st.title("💖 Wishlist Game Incaran")
-        st.markdown(f"### *Selamat datang di koleksi game impianmu, **{st.session_state['username']}**!*")
         
         db_wishlist = ambil_wishlist(st.session_state['username'])
         
@@ -861,16 +866,11 @@ else:
                 rekomendasi_idx = [i[0] for i in skor if i[0] != idx and i[1] >= ambang/100.0]
                 
                 if rekomendasi_idx:
-                    df_rek = df.iloc[rekomendasi_idx]
-                    st.dataframe(
-                        df_rek[["Gambar", "Judul Game", "Toko", "Estimasi Rupiah (Rp)"]], 
-                        hide_index=True,
-                        use_container_width=True,
-                        column_config={
-                            "Gambar": st.column_config.ImageColumn("Preview"),
-                            "Estimasi Rupiah (Rp)": st.column_config.NumberColumn(format="Rp %,.0f")
-                        }
-                    )
+                    df_rek = df.iloc[rekomendasi_idx].head(MAKS_REKOMENDASI)
+                    st.caption(f"Menampilkan {len(df_rek)} dari {len(rekomendasi_idx)} game serupa.")
+                    tampilkan_header_game()
+                    for i, (_, row) in enumerate(df_rek.iterrows()):
+                        tampilkan_baris_game(row, i, "btn_wish_rek")
                 else:
                     st.info("Tidak ada game yang cukup mirip dengan ambang batas tersebut. Coba turunkan persentase kemiripan.")
             except Exception as e:
