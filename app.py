@@ -539,16 +539,20 @@ def fetch_deals(store_id=None, title=None, max_pages=3, page_size=60):
 
 
 @st.cache_data(ttl=300)
+def _ambil_harga_game(game_id):
+    r = requests.get(
+        "https://www.cheapshark.com/api/1.0/games",
+        params={"id": game_id}, headers=HEADERS, timeout=15
+    )
+    r.raise_for_status()
+    return r.json()
+
+
 def fetch_game_prices(game_id):
-    """Mengambil daftar harga satu game di berbagai toko (dipakai halaman Wishlist)."""
+    """Mengambil daftar harga satu game di berbagai toko (dipakai halaman Wishlist).
+    Mengembalikan None jika gagal; kegagalan tidak disimpan di cache."""
     try:
-        r = requests.get(
-            "https://www.cheapshark.com/api/1.0/games",
-            params={"id": game_id}, headers=HEADERS, timeout=15
-        )
-        if r.status_code != 200:
-            return None
-        return r.json()
+        return _ambil_harga_game(game_id)
     except Exception:
         return None
 
@@ -827,17 +831,30 @@ else:
                             with st.spinner("Mengecek harga live..."):
                                 live_data = fetch_game_prices(game_id_wishlist)
                             
-                            if live_data and live_data.get('deals'):
+                            if live_data is None:
+                                st.warning("⚠️ Gagal memuat harga. Coba muat ulang halaman.")
+                            elif not live_data.get('deals'):
+                                st.info("ℹ️ Saat ini game ini tidak ditawarkan di toko yang didukung.")
+                            else:
                                 termurah = min(live_data['deals'], key=lambda d: float(d['price']))
                                 toko_termurah = STORE_MAPPING.get(str(termurah['storeID']), "Toko Lain")
-                                harga_sekarang_rp = float(termurah['price']) * KURS_RUPIAH
+                                harga_usd = float(termurah['price'])
+                                normal_usd = float(termurah.get('retailPrice') or harga_usd)
                                 link_redirect = f"https://www.cheapshark.com/redirect?dealID={termurah['dealID']}"
-                                
+
+                                if harga_usd == 0:
+                                    st.markdown("🎁 **GRATIS!**")
+                                elif normal_usd > harga_usd:
+                                    persen = round((1 - harga_usd / normal_usd) * 100)
+                                    st.markdown(f"🔥 **Sedang diskon {persen}%**")
+                                else:
+                                    st.markdown("⚪ **Tidak sedang diskon** (harga normal)")
+
                                 st.markdown(f"🏆 Termurah di **{toko_termurah}**")
-                                st.markdown(f"💰 **Rp {int(harga_sekarang_rp):,}**")
+                                if normal_usd > harga_usd:
+                                    st.markdown(f"~~Rp {int(normal_usd * KURS_RUPIAH):,}~~")
+                                st.markdown(f"💰 **Rp {int(harga_usd * KURS_RUPIAH):,}**")
                                 st.link_button("Link Toko 🔗", link_redirect, use_container_width=True)
-                            else:
-                                st.warning("Data harga belum tersedia untuk game ini.")
                                 
                             if st.button("🗑️ Hapus", key=f"del_{game_id_wishlist}_{i+j}", use_container_width=True):
                                 hapus_dari_wishlist(st.session_state['username'], game_id_wishlist)
