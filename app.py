@@ -3,6 +3,7 @@ import requests
 import pandas as pd
 import datetime
 import hashlib
+import html
 import psycopg2
 from psycopg2 import IntegrityError
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -58,7 +59,7 @@ def get_db_connection():
 def init_db():
     conn = get_db_connection()
     if conn is None:
-        return
+        return False
     try:
         with conn.cursor() as c:
             # Tabel Pengguna
@@ -92,11 +93,14 @@ def init_db():
     except Exception as e:
         conn.rollback()
         st.error(f"⚠️ Gagal membuat tabel di PostgreSQL: {e}")
+        return False
     finally:
         conn.close()
+    return True
 
-# Jalankan inisialisasi tabel saat aplikasi dimulai
-init_db()
+# Jalankan inisialisasi tabel sekali per sesi (bukan di setiap interaksi)
+if not st.session_state.get("db_siap"):
+    st.session_state["db_siap"] = init_db()
 
 # ==========================================
 # 1. FUNGSI CRUD DATABASE & OTENTIKASI
@@ -148,17 +152,18 @@ def cek_login(username, password):
         conn.close()
 
 def ambil_info_user(username):
-    """Mengembalikan (role, pertanyaan_keamanan) atau None jika akun tidak ditemukan."""
+    """Mengembalikan (role, pertanyaan_keamanan); None jika akun tidak ditemukan;
+    False jika terjadi kesalahan database."""
     conn = get_db_connection()
     if conn is None:
-        return None
+        return False
     try:
         with conn.cursor() as c:
             c.execute("SELECT role, pertanyaan_keamanan FROM users WHERE username=%s", (username,))
             return c.fetchone()
     except Exception as e:
         st.error(f"⚠️ Terjadi kesalahan sistem: {e}")
-        return None
+        return False
     finally:
         conn.close()
 
@@ -303,20 +308,6 @@ def hapus_akun_user(admin_username, target_username):
     finally:
         conn.close()
 
-def akun_masih_ada(username):
-    """True/False, atau None jika database tidak dapat diperiksa."""
-    conn = get_db_connection()
-    if conn is None:
-        return None
-    try:
-        with conn.cursor() as c:
-            c.execute("SELECT 1 FROM users WHERE username=%s", (username,))
-            return c.fetchone() is not None
-    except Exception:
-        return None
-    finally:
-        conn.close()
-
 def tambah_ke_wishlist(username, game_id, judul, gambar):
     conn = get_db_connection()
     if conn is None:
@@ -339,9 +330,10 @@ def tambah_ke_wishlist(username, game_id, judul, gambar):
         conn.close()
 
 def ambil_wishlist(username):
+    """Mengembalikan DataFrame wishlist (kosong jika belum ada isi), atau None jika terjadi kesalahan."""
     conn = get_db_connection()
     if conn is None:
-        return pd.DataFrame()
+        return None
     try:
         with conn.cursor() as c:
             c.execute("SELECT game_id, judul, gambar FROM user_wishlist WHERE username=%s", (username,))
@@ -350,8 +342,9 @@ def ambil_wishlist(username):
                 return pd.DataFrame()
             colnames = [desc[0] for desc in c.description]
             return pd.DataFrame(rows, columns=colnames)
-    except Exception:
-        return pd.DataFrame()
+    except Exception as e:
+        st.error(f"⚠️ Gagal memuat wishlist: {e}")
+        return None
     finally:
         conn.close()
 
@@ -415,7 +408,7 @@ def halaman_login():
             hasil = cek_login(username, password)
             if hasil == "berhasil":
                 info = ambil_info_user(username)
-                if info is None:
+                if not info:
                     st.stop()
                 st.session_state["role"] = info[0]
                 st.session_state["logged_in"] = True
@@ -483,6 +476,8 @@ def halaman_lupa_password():
             info = ambil_info_user(cari) if cari else None
             if not cari:
                 st.warning("⚠️ Harap isi username.")
+            elif info is False:
+                st.error("⚠️ Akun tidak dapat diperiksa saat ini. Coba lagi nanti.")
             elif info is None:
                 st.error("❌ Username tidak ditemukan.")
             elif info[1] is None:
@@ -493,7 +488,7 @@ def halaman_lupa_password():
     else:
         # Langkah 2: jawab pertanyaan dan buat password baru
         info = ambil_info_user(username)
-        if info is None:
+        if not info:
             pindah_halaman_auth("login")
         st.write(f"Akun: **{username}**")
         st.info(info[1])
@@ -548,28 +543,31 @@ HEADERS = {
 STORE_NAME_TO_ID = {v: k for k, v in STORE_MAPPING.items()}
 
 @st.cache_data(ttl=300)
+def _ambil_halaman_deals(store_id, title, page, page_size):
+    params = {
+        "sortBy": "Savings",
+        "onSale": 1,
+        "pageSize": page_size,
+        "pageNumber": page,
+    }
+    if store_id:
+        params["storeID"] = store_id
+    if title:
+        params["title"] = title
+    r = requests.get(
+        "https://www.cheapshark.com/api/1.0/deals",
+        params=params, headers=HEADERS, timeout=15
+    )
+    r.raise_for_status()
+    return r.json()
+
+
 def fetch_deals(store_id=None, title=None, max_pages=3, page_size=60):
+    """Mengambil daftar diskon per halaman. Halaman yang gagal diambil tidak disimpan di cache."""
     all_deals = []
     for page in range(max_pages):
-        params = {
-            "sortBy": "Savings",
-            "onSale": 1,
-            "pageSize": page_size,
-            "pageNumber": page,
-        }
-        if store_id:
-            params["storeID"] = store_id
-        if title:
-            params["title"] = title
-
         try:
-            r = requests.get(
-                "https://www.cheapshark.com/api/1.0/deals",
-                params=params, headers=HEADERS, timeout=15
-            )
-            if r.status_code != 200:
-                break
-            data = r.json()
+            data = _ambil_halaman_deals(store_id, title, page, page_size)
         except Exception:
             break
 
@@ -579,7 +577,6 @@ def fetch_deals(store_id=None, title=None, max_pages=3, page_size=60):
         if len(data) < page_size:
             break
 
-    # hilangkan duplikat
     return list({d["dealID"]: d for d in all_deals}.values())
 
 
@@ -651,9 +648,9 @@ st.sidebar.title("🎮 Menu Aplikasi")
 
 # Tampilan Profil Pengguna di Sidebar
 info_akun = ambil_info_user(st.session_state["username"])
-if info_akun is not None:
+if info_akun:
     st.session_state["role"] = info_akun[0]
-elif akun_masih_ada(st.session_state["username"]) is False:
+elif info_akun is None:
     for key, value in DEFAULT_SESSION.items():
         st.session_state[key] = value
     st.session_state["pesan_auth"] = ("info", "Akun Anda sudah tidak terdaftar. Silakan daftar kembali atau hubungi admin.")
@@ -664,7 +661,7 @@ label_akun = "Admin" if is_admin else "User"
 st.sidebar.success(f"{label_akun} = **{st.session_state['username']}**")
 
 # Untuk akun lama / akun admin buatan SQL yang belum punya pertanyaan keamanan
-belum_diatur = info_akun is not None and info_akun[1] is None
+belum_diatur = bool(info_akun) and info_akun[1] is None
 with st.sidebar.expander("Ganti Pertanyaan Keamanan", expanded=belum_diatur):
     if belum_diatur:
         st.warning("Atur sekarang agar bisa memakai fitur lupa password.")
@@ -787,7 +784,7 @@ if is_admin:
             st.caption("Pilih akun user yang akan dijadikan admin. Admin baru dapat mengelola akun user, tetapi tidak dapat memakai fitur diskon dan wishlist.")
             with st.form(key="form_jadikan_admin", clear_on_submit=True):
                 akun_dipilih = st.selectbox("Pilih akun:", daftar_username)
-                password_admin = st.text_input("Password Anda (Admin):", type="password")
+                password_admin = st.text_input("Password Anda (konfirmasi):", type="password")
                 submit_admin = st.form_submit_button("Jadikan Admin", use_container_width=True)
             if submit_admin:
                 if not password_admin:
@@ -805,7 +802,7 @@ if is_admin:
             with st.form(key="form_hapus_akun", clear_on_submit=True):
                 akun_hapus = st.selectbox("Pilih akun yang akan dihapus:", daftar_username)
                 yakin_hapus = st.checkbox("Saya yakin ingin menghapus akun ini")
-                password_hapus = st.text_input("Password Anda (Admin):", type="password")
+                password_hapus = st.text_input("Password Anda (konfirmasi):", type="password")
                 submit_hapus = st.form_submit_button("Hapus Akun", use_container_width=True)
             if submit_hapus:
                 if not yakin_hapus:
@@ -818,7 +815,7 @@ if is_admin:
                     sukses, pesan = hapus_akun_user(st.session_state["username"], akun_hapus)
                     st.session_state["pesan_admin"] = ("success" if sukses else "error", pesan)
                     st.rerun()
-elif df.empty:
+elif df.empty and menu_pilihan != MENU_WISHLIST:
     st.error("⚠️ Gagal memuat data dari API CheapShark. Periksa koneksi internet atau coba kembali beberapa saat lagi.")
 else:
     # ------------------------------------------
@@ -877,7 +874,9 @@ else:
         
         db_wishlist = ambil_wishlist(st.session_state['username'])
         
-        if db_wishlist.empty:
+        if db_wishlist is None:
+            st.warning("Wishlist tidak dapat dimuat saat ini. Coba muat ulang halaman.")
+        elif db_wishlist.empty:
             st.info("Wishlist kamu masih kosong. Silakan tambahkan game incaran dari menu '🎯 Semua Diskon Utama'.")
         else:
             st.success(f"Terdapat **{len(db_wishlist)} game** di dalam wishlist pribadi kamu.")
@@ -893,8 +892,8 @@ else:
                         with col:
                             st.markdown(f"""
                             <div style="background-color:#1a1a2e; padding:15px; border-radius:10px; border:1px solid #00ffcc; margin-bottom:15px; text-align:center;">
-                                <img src="{row['gambar']}" style="width:100%; height:120px; object-fit:cover; border-radius:8px; margin-bottom:10px;">
-                                <h4 style="color:#ffffff; font-size:16px; margin:0 0 10px 0;">{row['judul']}</h4>
+                                <img src="{html.escape(str(row['gambar']))}" style="width:100%; height:120px; object-fit:cover; border-radius:8px; margin-bottom:10px;">
+                                <h4 style="color:#ffffff; font-size:16px; margin:0 0 10px 0;">{html.escape(str(row['judul']))}</h4>
                             </div>
                             """, unsafe_allow_html=True)
                             
