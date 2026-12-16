@@ -787,7 +787,7 @@ if is_admin:
             st.caption("Pilih akun user yang akan dijadikan admin. Admin baru dapat mengelola akun user, tetapi tidak dapat memakai fitur diskon dan wishlist.")
             with st.form(key="form_jadikan_admin", clear_on_submit=True):
                 akun_dipilih = st.selectbox("Pilih akun:", daftar_username)
-                password_admin = st.text_input("Password Anda (konfirmasi):", type="password")
+                password_admin = st.text_input("Password Anda (Admin):", type="password")
                 submit_admin = st.form_submit_button("Jadikan Admin", use_container_width=True)
             if submit_admin:
                 if not password_admin:
