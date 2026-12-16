@@ -272,6 +272,51 @@ def jadikan_admin(admin_username, target_username):
     finally:
         conn.close()
 
+def hapus_akun_user(admin_username, target_username):
+    """Menghapus akun ber-role 'user' beserta wishlist-nya. Hak admin dicek ulang di database."""
+    conn = get_db_connection()
+    if conn is None:
+        return False, "⚠️ Gagal terhubung ke database server."
+    syarat_admin = "EXISTS (SELECT 1 FROM users WHERE username=%s AND role='admin')"
+    try:
+        with conn.cursor() as c:
+            c.execute(
+                "DELETE FROM user_wishlist WHERE username IN "
+                "(SELECT username FROM users WHERE username=%s AND role='user') AND " + syarat_admin,
+                (target_username, admin_username)
+            )
+            c.execute(
+                "DELETE FROM users WHERE username=%s AND role='user' AND " + syarat_admin,
+                (target_username, admin_username)
+            )
+            berhasil = c.rowcount == 1
+            if berhasil:
+                conn.commit()
+            else:
+                conn.rollback()
+        if berhasil:
+            return True, f"🗑️ Akun '{target_username}' beserta wishlist-nya berhasil dihapus."
+        return False, "⚠️ Gagal: akun tidak ditemukan, bukan akun user, atau Anda bukan admin."
+    except Exception as e:
+        conn.rollback()
+        return False, f"⚠️ Terjadi kesalahan sistem: {e}"
+    finally:
+        conn.close()
+
+def akun_masih_ada(username):
+    """True/False, atau None jika database tidak dapat diperiksa."""
+    conn = get_db_connection()
+    if conn is None:
+        return None
+    try:
+        with conn.cursor() as c:
+            c.execute("SELECT 1 FROM users WHERE username=%s", (username,))
+            return c.fetchone() is not None
+    except Exception:
+        return None
+    finally:
+        conn.close()
+
 def tambah_ke_wishlist(username, game_id, judul, gambar):
     conn = get_db_connection()
     if conn is None:
@@ -608,6 +653,11 @@ st.sidebar.title("🎮 Menu Aplikasi")
 info_akun = ambil_info_user(st.session_state["username"])
 if info_akun is not None:
     st.session_state["role"] = info_akun[0]
+elif akun_masih_ada(st.session_state["username"]) is False:
+    for key, value in DEFAULT_SESSION.items():
+        st.session_state[key] = value
+    st.session_state["pesan_auth"] = ("info", "Akun Anda sudah tidak terdaftar. Silakan daftar kembali atau hubungi admin.")
+    st.rerun()
 is_admin = st.session_state["role"] == "admin"
 
 label_akun = "Admin" if is_admin else "User"
@@ -746,6 +796,26 @@ if is_admin:
                     st.error("❌ Password salah.")
                 else:
                     sukses, pesan = jadikan_admin(st.session_state["username"], akun_dipilih)
+                    st.session_state["pesan_admin"] = ("success" if sukses else "error", pesan)
+                    st.rerun()
+
+            st.markdown("---")
+            st.subheader("🗑️ Hapus Akun User")
+            st.caption("Akun yang dihapus beserta seluruh wishlist-nya tidak dapat dikembalikan. Hanya akun user yang dapat dihapus.")
+            with st.form(key="form_hapus_akun", clear_on_submit=True):
+                akun_hapus = st.selectbox("Pilih akun yang akan dihapus:", daftar_username)
+                yakin_hapus = st.checkbox("Saya yakin ingin menghapus akun ini")
+                password_hapus = st.text_input("Password Anda (konfirmasi):", type="password")
+                submit_hapus = st.form_submit_button("Hapus Akun", use_container_width=True)
+            if submit_hapus:
+                if not yakin_hapus:
+                    st.warning("⚠️ Centang kotak konfirmasi terlebih dahulu.")
+                elif not password_hapus:
+                    st.warning("⚠️ Masukkan password Anda untuk konfirmasi.")
+                elif cek_login(st.session_state["username"], password_hapus) != "berhasil":
+                    st.error("❌ Password salah.")
+                else:
+                    sukses, pesan = hapus_akun_user(st.session_state["username"], akun_hapus)
                     st.session_state["pesan_admin"] = ("success" if sukses else "error", pesan)
                     st.rerun()
 elif df.empty:
