@@ -805,7 +805,7 @@ if is_admin:
             with st.form(key="form_hapus_akun", clear_on_submit=True):
                 akun_hapus = st.selectbox("Pilih akun yang akan dihapus:", daftar_username)
                 yakin_hapus = st.checkbox("Saya yakin ingin menghapus akun ini")
-                password_hapus = st.text_input("Password Anda (konfirmasi):", type="password")
+                password_hapus = st.text_input("Password Anda (Admin):", type="password")
                 submit_hapus = st.form_submit_button("Hapus Akun", use_container_width=True)
             if submit_hapus:
                 if not yakin_hapus:
